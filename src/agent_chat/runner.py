@@ -175,13 +175,26 @@ def refresh(store, config, control, turns, *, persist=True):
         store.publish(config, control, turns)
 
 
+def report_running_worker(store, config, control, slot):
+    registration = control["registrations"].get(str(slot))
+    if registration is None or not store.live(slot, registration, time.time(), config["worker_grace"]):
+        return False
+    print(f"{registration['name']} is already running in this session.", flush=True)
+    print(f"Follow the transcript at {store.path('conversation.md')}", flush=True)
+    return True
+
+
 def register(store, slot, lock):
+    """Register the worker, or return None if a verified worker already owns this slot."""
     with store.transaction():
         config, control, turns = store.state()
         refresh(store, config, control, turns)
         if control["status"] in TERMINAL:
             return control
-        require(lock.acquire(), "An active worker already owns this participant")
+        if not lock.acquire():
+            if report_running_worker(store, config, control, slot):
+                return None
+            require(lock.acquire(), "Participant lock is held without a verified live worker. Check session status.")
         prior = control["registrations"].get(str(slot))
         claim = control["inflight"]
         if prior and claim and claim["slot"] == slot:
@@ -326,6 +339,8 @@ def run_worker(store, slot, backend):
     lock = store.worker_lock(slot)
     try:
         control = register(store, slot, lock)
+        if control is None:
+            return 0
         print(f"{name}: {control['status']}", flush=True)
         while control["status"] not in TERMINAL:
             try:

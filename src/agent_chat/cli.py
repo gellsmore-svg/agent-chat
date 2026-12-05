@@ -16,7 +16,7 @@ from .protocol import (
     TERMINAL, FileLock, ProtocolError, Store, atomic_write, checked, finish_notice, machine_scope, outcome, quoted, render,
     require, seal, session_root, source_range, source_range_key, speaker, text_file, validate_config,
 )
-from .runner import build_prompt, normalize, refresh, run_worker
+from .runner import build_prompt, normalize, refresh, report_running_worker, run_worker
 
 
 def participant(value):
@@ -125,6 +125,8 @@ def run(args):
         if control["status"] in TERMINAL:
             print(f"{LABELS[control['status']]} · {control['reason']}")
             return int(control["status"] == "failed")
+        if report_running_worker(store, config, control, slot):
+            return 0
     backend = discover(config["participants"][slot]["backend"], args.executable, args.model)
     return run_worker(store, slot, backend)
 

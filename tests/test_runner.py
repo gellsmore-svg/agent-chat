@@ -100,11 +100,25 @@ class ConversationTest(unittest.TestCase):
         self.init()
         first = self.worker("Alice", "mutual")
         self.until(lambda: "0" in self.control()["registrations"])
-        self.assertIn("active worker", self.finish(self.worker("Alice", "mutual"), 1))
+        owner = self.control()["registrations"]["0"]
+        output = self.cli("run", "--agent", "Alice", "--executable", str(self.root / "missing backend"))
+        self.assertIn("Alice is already running", output)
+        self.assertIn(str(self.session / "conversation.md"), output)
+        self.assertEqual(self.control()["registrations"]["0"], owner)
         self.assertIn("Unknown participant", self.finish(self.worker("Carol", "mutual"), 1))
         self.finish(self.worker("Bob", "mutual"), 0)
         self.finish(first, 0)
         self.assertEqual(len(list(self.log.glob("*.json"))), 6)
+
+    def test_worker_lock_without_registration_is_not_an_active_join(self):
+        self.init()
+        lock = protocol.Store(self.session).worker_lock(0)
+        self.assertTrue(lock.acquire())
+        self.addCleanup(lock.release)
+        output = self.finish(self.worker("Alice", "mutual"), 1)
+        self.assertIn("without a verified live worker", output)
+        self.assertEqual(self.control()["registrations"], {})
+        self.assertEqual(list(self.log.glob("*.json")), [])
 
     def test_legacy_session_finishes_on_acceptance(self):
         self.init()
@@ -220,7 +234,7 @@ class ConversationTest(unittest.TestCase):
         self.assertIn("&#33;[pixel]", (self.session / "conversation.md").read_text(encoding="utf-8"))
 
     def test_restart_after_journal_publish_has_no_duplicate_model_call(self):
-        self.init("--worker-grace", "3")
+        self.init("--worker-grace", "3", "--minutes", ".25")
         first = self.worker("Alice", "crash_commit")
         other = self.worker("Bob", "mutual")
         self.finish(first, 43)
@@ -232,7 +246,7 @@ class ConversationTest(unittest.TestCase):
         self.assertEqual(self.control()["status"], "completed")
 
     def test_final_turn_survives_writer_crash(self):
-        self.init()
+        self.init("--minutes", ".25")
         first = self.worker("Alice", "crash_final")
         second = self.worker("Bob", "crash_final")
         self.finish(first, 0)

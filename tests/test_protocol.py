@@ -10,6 +10,7 @@ import unittest
 import uuid
 from pathlib import Path
 from contextlib import redirect_stdout
+from unittest.mock import patch
 
 from agent_chat import adapters, cli, installer, protocol, runner
 
@@ -94,6 +95,72 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(data["recent_original_turns"][-1]["sequence"], 11)
         self.assertIn("Recorded decision 1", prompt)
         self.assertIn("Open question 1", prompt)
+
+    def test_join_that_loses_registration_race_keeps_the_winner(self):
+        session = self.root / "session"
+        parser = cli.parser()
+        cli.initialize(parser.parse_args([
+            "init", "--dir", str(session), "--objective", "Review a calculation.",
+            "--a", "One:codex", "--b", "Two:grok",
+        ]))
+        owner = protocol.Store(session)
+        lock = owner.worker_lock(0)
+        self.addCleanup(lock.release)
+
+        def discover(*_args):
+            runner.register(owner, 0, lock)
+            return adapters.Backend("codex", sys.executable, "1.0.0")
+
+        output = io.StringIO()
+        with patch.object(cli, "discover", side_effect=discover), redirect_stdout(output):
+            self.assertEqual(cli.run(parser.parse_args([
+                "run", "--dir", str(session), "--agent", "One",
+            ])), 0)
+        self.assertIn("One is already running", output.getvalue())
+        _, control, turns = owner.state()
+        self.assertEqual(control["registrations"]["0"]["instance"], owner.instance)
+        self.assertEqual(turns, [])
+
+    def test_join_retries_if_the_contended_lock_is_released(self):
+        session = self.root / "session"
+        cli.initialize(cli.parser().parse_args([
+            "init", "--dir", str(session), "--objective", "Review a calculation.",
+            "--a", "One:codex", "--b", "Two:grok",
+        ]))
+        owner, replacement = protocol.Store(session), protocol.Store(session)
+        old_lock, new_lock = owner.worker_lock(0), replacement.worker_lock(0)
+        self.addCleanup(old_lock.release)
+        self.addCleanup(new_lock.release)
+        runner.register(owner, 0, old_lock)
+        acquire = new_lock.acquire
+
+        def release_after_contention():
+            acquired = acquire()
+            if not acquired:
+                old_lock.release()
+            return acquired
+
+        with patch.object(new_lock, "acquire", side_effect=release_after_contention) as attempt:
+            control = runner.register(replacement, 0, new_lock)
+        self.assertEqual(attempt.call_count, 2)
+        self.assertEqual(control["registrations"]["0"]["instance"], replacement.instance)
+
+    def test_stale_lease_is_not_a_live_rejoin(self):
+        session = self.root / "session"
+        cli.initialize(cli.parser().parse_args([
+            "init", "--dir", str(session), "--objective", "Review a calculation.",
+            "--a", "One:codex", "--b", "Two:grok",
+        ]))
+        owner, contender = protocol.Store(session), protocol.Store(session)
+        lock = owner.worker_lock(0)
+        self.addCleanup(lock.release)
+        runner.register(owner, 0, lock)
+        lease = owner.lease(0)
+        protocol.write_json(owner.path("leases", "0.json"), {**lease, "at": time.time() - 60})
+
+        with self.assertRaisesRegex(protocol.ProtocolError, "without a verified live worker"):
+            runner.register(contender, 0, contender.worker_lock(0))
+        self.assertEqual(owner.state()[1]["registrations"]["0"]["instance"], owner.instance)
 
     def test_confirmation_retains_the_proposal_and_acceptance_when_compacting_history(self):
         config = {

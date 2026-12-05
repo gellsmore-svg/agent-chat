@@ -117,7 +117,7 @@ Use `agent-chat COMMAND` on both Unix and PowerShell.
 | Command | Behavior |
 | --- | --- |
 | `init --dir DIR --a NAME:BACKEND --b NAME:BACKEND --objective TEXT` | Create a two-party configuration. Use `--first`, `--title`, or `--objective-file` to customize it. Repeating `init` recognizes a valid existing session and preserves its settings. |
-| `run --dir DIR --agent NAME` | Register one worker, wait for the peer, and stay active until a terminal outcome. Matching is case-sensitive. |
+| `run --dir DIR --agent NAME` | Register one worker, wait for the peer, and stay active until a terminal outcome. Rejoining an identity that already has a live worker returns the transcript location. Matching is case-sensitive. |
 | `status --dir DIR` | Show registration, next speaker, remaining time, last message and outcome. |
 | `stop --dir DIR` | Publish cancellation. Workers observe it while waiting or generating. |
 | `recover --dir DIR` | Validate state, reconcile a committed turn interrupted mid-publication and rebuild the Markdown. |
